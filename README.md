@@ -5,6 +5,12 @@ Field notes, tools and examples from an in-place migration of a Wazuh 4.14 all-i
 takes about half an hour. Rebuilding what 5.0 no longer does took the rest of the day: this repository is that
 part, so you can plan for it.
 
+The story of the migration and the step-by-step procedure:
+
+- Blog post (French): [Ma migration de Wazuh 4.14 vers 5.0 sur place, et tout ce qu'il a fallu reconstruire](https://www.abyssproject.net/2026/12/ma-migration-de-wazuh-4-14-vers-5-0-sur-place-et-tout-ce-quil-a-fallu-reconstruire/)
+- Wiki: [Migrating Wazuh 4.14 to 5.0 in place](https://wiki.abyssproject.net/en/wazuh/migration-4-5) (English) ·
+  [Migrer Wazuh 4.14 vers 5.0 sur place](https://wiki.abyssproject.net/fr/wazuh/migration-4-5) (French)
+
 ## What 5.0 removes that you probably use
 
 - `wazuh-maild` (alert mails) and `<reports>` (daily report)
