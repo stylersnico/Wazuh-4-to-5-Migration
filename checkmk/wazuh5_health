@@ -1,0 +1,142 @@
+#!/bin/bash
+# Checkmk local check for a Wazuh 5.0 all-in-one server: indexer cluster,
+# disconnected agents, events dropped by the engine (last hour), age of the
+# newest event and newest finding, content sync to Security Analytics,
+# certificates, API and dashboard.
+# Install: /usr/lib/check_mk_agent/local/wazuh5_health (root, 0750).
+# Talks to the local indexer with its admin client certificate (no password).
+# Settings: environment, or /etc/default/wazuh5_health (sourced if present).
+[ -r /etc/default/wazuh5_health ] && . /etc/default/wazuh5_health
+: "${EVENT_AGE_WARN_MIN:=15}" "${EVENT_AGE_CRIT_MIN:=60}"
+: "${FINDING_AGE_WARN_MIN:=120}" "${FINDING_AGE_CRIT_MIN:=360}"
+: "${CERT_WARN_DAYS:=30}" "${CERT_CRIT_DAYS:=14}"
+# Agents allowed to be offline in a daily window, JSON:
+# '[{"name":"backup-host","from":"22:00","to":"06:00"}]'
+: "${AGENTS_OFFLINE_OK:=[]}"
+export EVENT_AGE_WARN_MIN EVENT_AGE_CRIT_MIN FINDING_AGE_WARN_MIN FINDING_AGE_CRIT_MIN CERT_WARN_DAYS CERT_CRIT_DAYS AGENTS_OFFLINE_OK
+C=/etc/wazuh-indexer/certs
+q() { curl -s -m 15 --cacert $C/root-ca.pem --cert $C/admin.pem --key $C/admin-key.pem \
+        -H 'Content-Type: application/json' "https://127.0.0.1:9200$1" ${2:+-d "$2"}; }
+health=$(q /_cluster/health)
+newest=$(q '/wazuh-events-v5-*/_search' '{"size":1,"sort":[{"@timestamp":"desc"}],"_source":["@timestamp"]}')
+finding=$(q '/wazuh-findings-v5-*/_search' '{"size":1,"sort":[{"@timestamp":"desc"}],"_source":["@timestamp"]}')
+metrics=$(q '/wazuh-metrics-normalization/_search' '{"size":0,"query":{"terms":{"metric.name":["router.events.dropped","indexer.events.dropped","indexer.queue.usage.percent"]}},"aggs":{"n":{"terms":{"field":"metric.name"},"aggs":{"last":{"top_hits":{"size":1,"sort":[{"@timestamp":"desc"}],"_source":["metric.value","@timestamp"]}}}}}}')
+agents=$(python3 - <<'PY' 2>/dev/null
+import sqlite3
+c = sqlite3.connect("file:/var/wazuh-manager/queue/db/global.db?mode=ro", uri=True)
+for name, status in c.execute("select name, connection_status from agent where id > 0"):
+    print(f"{name}\t{status}")
+PY
+)
+# content manager -> Security Analytics sync errors in the last hour (detectors not created: no findings)
+since=$(date -u -d '-60 min' +%Y-%m-%dT%H:%M)
+syncerr=$(awk -v s="[$since" '$1 >= s' /var/log/wazuh-indexer/wazuh-cluster.log 2>/dev/null | grep -c 'Security Analytics content sync degraded')
+api=$(curl -sk -o /dev/null -m 10 -w '%{http_code}' https://127.0.0.1:55000/)
+dash=$(curl -sk -o /dev/null -m 10 -w '%{http_code}' https://127.0.0.1/)
+certs=$(for c in /etc/wazuh-indexer/certs/*.pem /etc/wazuh-dashboard/certs/*.pem /etc/wazuh-manager/certs/*.pem; do
+  case "$c" in *key*) continue ;; esac
+  e=$(openssl x509 -in "$c" -noout -enddate 2>/dev/null | cut -d= -f2) && [ -n "$e" ] && printf '%s\t%s\n' "$c" "$(date -d "$e" +%s)"
+done)
+CERTS="$certs" HEALTH="$health" NEWEST="$newest" FINDING="$finding" METRICS="$metrics" AGENTS="$agents" \
+SYNCERR="$syncerr" API="$api" DASH="$dash" python3 - <<'PY'
+import datetime, json, os
+now = datetime.datetime.now()
+utcnow = datetime.datetime.now(datetime.timezone.utc)
+def out(state, name, text, metric="-"):
+    print(f'{state} "{name}" {metric} {text}')
+def age_of(raw):
+    ts = json.loads(raw)["hits"]["hits"][0]["_source"]["@timestamp"][:19]
+    t = datetime.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    return int((utcnow - t).total_seconds())
+# Indexer cluster
+try:
+    h = json.loads(os.environ["HEALTH"]); st = {"green": 0, "yellow": 1, "red": 2}.get(h["status"], 3)
+    out(st, "Wazuh indexer cluster", f'status {h["status"]}, {h["unassigned_shards"]} unassigned shard(s), {h["active_shards"]} active',
+        f'unassigned={h["unassigned_shards"]};1;1|active={h["active_shards"]}')
+except Exception as e:
+    out(2, "Wazuh indexer cluster", f"indexer not answering ({type(e).__name__})")
+# Disconnected agents. Some hosts are powered off on purpose during a window.
+offline_ok = json.loads(os.environ["AGENTS_OFFLINE_OK"])
+def in_window(w):
+    f, t = (datetime.datetime.strptime(w[k], "%H:%M").time() for k in ("from", "to"))
+    n = now.time(); return f <= n < t if f < t else (n >= f or n < t)
+down, tolerated = [], []
+for line in os.environ["AGENTS"].splitlines():
+    name, status = line.split("\t")
+    if status in ("active",): continue
+    (tolerated if any(w["name"] == name and in_window(w) for w in offline_ok) else down).append(f"{name} ({status})")
+total = len(os.environ["AGENTS"].splitlines())
+if not os.environ["AGENTS"]:
+    out(3, "Wazuh agents", "cannot read the agent list")
+else:
+    txt = f"{total - len(down) - len(tolerated)}/{total} active" + (f", DOWN: {', '.join(down)}" if down else "") + (f", off as scheduled: {', '.join(tolerated)}" if tolerated else "")
+    out(2 if down else 0, "Wazuh agents", txt, f"disconnected={len(down)};1;1")
+# Engine drops. The engine counters run since the manager started, so the
+# check alerts on what was dropped in the last hour (from the samples kept in
+# DROPS_STATE, one per metrics report, every 10 min), not on the total: a
+# burst no longer keeps the service WARN until the next manager restart. A
+# counter going down means the manager restarted (the new value is all new).
+DROPS_STATE = "/var/lib/check_mk_agent/wazuh5_health_drops.json"
+DROPS_WINDOW = 3600
+try:
+    last = {b["key"]: b["last"]["hits"]["hits"][0]["_source"]
+            for b in json.loads(os.environ["METRICS"])["aggregations"]["n"]["buckets"]}
+    val = lambda k: last.get(k, {}).get("metric", {}).get("value", 0)
+    rd, idd, qu = int(val("router.events.dropped")), int(val("indexer.events.dropped")), float(val("indexer.queue.usage.percent"))
+    mts = last.get("indexer.events.dropped", {}).get("@timestamp", "")
+    try:
+        samples = json.load(open(DROPS_STATE))
+    except Exception:
+        samples = []
+    if not samples or samples[-1][0] != mts:
+        samples.append([mts, int(utcnow.timestamp()), rd, idd])
+    samples = [x for x in samples if x[1] >= utcnow.timestamp() - 2 * DROPS_WINDOW][-50:]
+    os.makedirs(os.path.dirname(DROPS_STATE), exist_ok=True)
+    tmp = DROPS_STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(samples, f)
+    os.replace(tmp, DROPS_STATE)
+    def recent(i):
+        n = 0
+        for a, b in zip(samples, samples[1:]):
+            if b[1] >= utcnow.timestamp() - DROPS_WINDOW:
+                n += b[i] - a[i] if b[i] >= a[i] else b[i]
+        return n
+    rd1, id1 = recent(2), recent(3)
+    st = 1 if (rd1 or id1 or qu > 50) else 0
+    st = 2 if qu > 90 else st
+    out(st, "Wazuh engine drops",
+        f"last hour: {rd1} event(s) dropped by the router, {id1} by the indexer connector; "
+        f"since the manager started: {rd} and {idd}; indexer queue {qu:.1f}% used",
+        f"router_dropped_1h={rd1};1;|indexer_dropped_1h={id1};1;|queue_pct={qu:.1f};50;90")
+except Exception as e:
+    out(3, "Wazuh engine drops", f"cannot read the engine metrics ({type(e).__name__})")
+# Newest event (any source) and newest finding (detectors running)
+try:
+    age = age_of(os.environ["NEWEST"])
+    print(f'P "Wazuh newest event" age={age};{int(os.environ["EVENT_AGE_WARN_MIN"]) * 60};{int(os.environ["EVENT_AGE_CRIT_MIN"]) * 60} Newest event {age // 60} min ago')
+except Exception as e:
+    out(3, "Wazuh newest event", f"cannot read the newest event ({type(e).__name__})")
+try:
+    age = age_of(os.environ["FINDING"])
+    print(f'P "Wazuh newest finding" age={age};{int(os.environ["FINDING_AGE_WARN_MIN"]) * 60};{int(os.environ["FINDING_AGE_CRIT_MIN"]) * 60} Newest finding {age // 60} min ago (detectors running)')
+except Exception as e:
+    out(3, "Wazuh newest finding", f"cannot read the newest finding ({type(e).__name__})")
+# Content manager -> Security Analytics sync
+n = int(os.environ.get("SYNCERR") or 0)
+out(1 if n else 0, "Wazuh content sync", f"{n} degraded sync pass(es) to Security Analytics in the last hour" +
+    (" (rules or detectors not pushed: check wazuh-cluster.log)" if n else ""), f"degraded={n};1;")
+# Certificates of the indexer, dashboard and manager (files on this server)
+WARN_D, CRIT_D = int(os.environ["CERT_WARN_DAYS"]), int(os.environ["CERT_CRIT_DAYS"])
+certs = [l.split("\t") for l in os.environ["CERTS"].splitlines() if "\t" in l]
+if certs:
+    days = sorted((int((int(ts) - now.timestamp()) // 86400), os.path.basename(p)) for p, ts in certs)
+    d0, f0 = days[0]
+    st = 2 if d0 < CRIT_D else 1 if d0 < WARN_D else 0
+    out(st, "Wazuh certificates", f"{len(days)} certificate(s), first to expire: {f0} in {d0} day(s)", f"days_left={d0};{WARN_D};{CRIT_D}")
+else:
+    out(3, "Wazuh certificates", "no certificate found")
+# API and dashboard (401 = API up and asking for a token)
+a = os.environ["API"]; out(0 if a in ("200", "401") else 2, "Wazuh API", f"https://127.0.0.1:55000 answered HTTP {a}")
+b = os.environ["DASH"]; out(0 if b in ("200", "302") else 2, "Wazuh dashboard HTTPS", f"https://127.0.0.1 answered HTTP {b}")
+PY

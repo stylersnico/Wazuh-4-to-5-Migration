@@ -1,0 +1,34 @@
+<!-- Wazuh 5.0 agent: replaces the 4.x <client> block kept by the package
+     upgrade (5.0 reads only <server> from it and warns about the rest).
+     Check before restarting:  /var/ossec/bin/wazuh-agentd -t -c /var/ossec/etc/ossec.conf
+     Remove <client_buffer> too: 5.0 ignores it. -->
+<ossec_config>
+  <agent>
+    <manager>
+      <endpoint>wazuh.example.com:1517/wazuh-manager</endpoint>
+    </manager>
+    <config-profile>debian, debian13</config-profile>
+    <notify_time>10</notify_time>
+    <auto_restart>yes</auto_restart>
+  </agent>
+</ossec_config>
+
+<!-- Buffer (replaces <client_buffer>): the agent buffers 4 x <batch><size>
+     bytes and sends without eps pacing. Keep each batch under the manager's
+     5 MiB request limit (remoted.auth_max_body_size). In a group agent.conf it
+     wins over the agent's local value. -->
+<agent_config>
+  <agent>
+    <batch>
+      <size>4MB</size>
+    </batch>
+  </agent>
+
+  <!-- Windows: keep a bookmark per channel, so events written while the agent
+       was stopped (boot, restart, upgrade) are still read. -->
+  <localfile>
+    <location>Microsoft-Windows-Windows Defender/Operational</location>
+    <log_format>eventchannel</log_format>
+    <only-future-events>no</only-future-events>
+  </localfile>
+</agent_config>

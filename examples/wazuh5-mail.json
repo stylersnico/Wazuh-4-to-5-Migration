@@ -1,0 +1,9 @@
+{
+  "from": "wazuh@example.com",
+  "to": "security@example.com",
+  "dashboard_url": "https://wazuh.example.com",
+  "max_per_hour": 12,
+  "stock_levels": ["high", "critical"],
+  "rules_4x": [100001, 100002],
+  "monitor_rules_4x": [100003]
+}

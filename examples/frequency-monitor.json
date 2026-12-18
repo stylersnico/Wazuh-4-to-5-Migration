@@ -1,0 +1,112 @@
+{
+  "enabled": true,
+  "inputs": [
+    {
+      "search": {
+        "indices": [
+          "wazuh-findings-v5-*"
+        ],
+        "query": {
+          "aggregations": {
+            "by_group": {
+              "composite": {
+                "sources": [
+                  {
+                    "wazuh_agent_name": {
+                      "terms": {
+                        "field": "wazuh.agent.name"
+                      }
+                    }
+                  },
+                  {
+                    "source_ip": {
+                      "terms": {
+                        "field": "source.ip"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "query": {
+            "bool": {
+              "filter": [
+                {
+                  "term": {
+                    "wazuh.rule.tags": "wazuh4.rule.100601"
+                  }
+                },
+                {
+                  "range": {
+                    "@timestamp": {
+                      "format": "epoch_millis",
+                      "gte": "{{period_end}}||-420s",
+                      "lte": "{{period_end}}||-120s"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 0
+        }
+      }
+    }
+  ],
+  "monitor_type": "bucket_level_monitor",
+  "name": "wazuh4 rule 100603: web GUI brute force from one source (5 failed logins in 5 minutes)",
+  "schedule": {
+    "period": {
+      "interval": 1,
+      "unit": "MINUTES"
+    }
+  },
+  "triggers": [
+    {
+      "bucket_level_trigger": {
+        "actions": [
+          {
+            "name": "mail",
+            "destination_id": "wazuh-mail",
+            "subject_template": {
+              "source": "Wazuh alert (4.x rule 100603): {{ctx.monitor.name}}",
+              "lang": "mustache"
+            },
+            "message_template": {
+              "source": "{{ctx.monitor.name}}\n\nWindow end: {{ctx.periodEnd}}\n{{#ctx.newAlerts}}Group: {{bucket_keys}} - {{agg_alert_content.doc_count}} findings\n{{/ctx.newAlerts}}\nWazuh dashboard: Alerting > Alerts, and Threat detection > Findings.",
+              "lang": "mustache"
+            },
+            "throttle_enabled": true,
+            "throttle": {
+              "value": 30,
+              "unit": "MINUTES"
+            },
+            "action_execution_policy": {
+              "action_execution_scope": {
+                "per_alert": {
+                  "actionable_alerts": [
+                    "NEW"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "condition": {
+          "buckets_path": {
+            "count": "_count"
+          },
+          "parent_bucket_path": "by_group",
+          "script": {
+            "lang": "painless",
+            "source": "params.count >= 5"
+          }
+        },
+        "name": "5 or more in 300 s (4.x rule 100603)",
+        "severity": "2"
+      }
+    }
+  ],
+  "type": "monitor"
+}
