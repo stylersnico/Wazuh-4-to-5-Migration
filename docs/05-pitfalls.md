@@ -27,6 +27,10 @@ Everything that cost time on the reference migration, in one list. Details are i
 - **The logtest test space has no stock decoders.** Use standard to see stock decoding.
 - **5.0 agents send command output as `wazuh: output: '<alias>':`**, 4.x agents as `ossec: output: '<alias>':`.
   Content written for one does not see the other: write the decoder for both, or for each agent version you run.
+- **Changing a rule's level needs an indexer restart.** After updating and promoting the rule and refreshing its
+  detector, new findings kept the old level: Security Analytics caches rules for the findings it writes
+  (`plugins.security_analytics.enriched_findings_rule_cache_max_size`, not dynamic). Stop the manager, restart the
+  indexer, wait for green, start the manager.
 - **Findings arrive a minute or two after their event time.** Monitors and scripts that read "the last N minutes"
   must look back further.
 
