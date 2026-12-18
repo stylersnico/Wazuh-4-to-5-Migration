@@ -82,8 +82,9 @@ Same for the installation assistant `wazuh-install-$V.sh` and its `.sha512`. Kee
 
 - Wazuh 5.0 asks for 8 GB of RAM for an all-in-one server. The server this was written from has 5.8 GB and runs,
   but that is outside support: plan for 8 GB.
-- 5.0.0 lists Ubuntu 22.04 and 24.04. It was later run on 26.04.1 (upgraded the same evening) without issue, but
-  that is not a listed platform.
+- Central components (manager, indexer, dashboard): Wazuh recommends Amazon Linux 2023, Ubuntu 24.04 and 26.04,
+  RHEL 9 and 10, 64-bit x86 or ARM. **Ubuntu 22.04 is not in the list**: move to 24.04 or 26.04 first. The reference
+  server was on 24.04 for the migration and moved to 26.04.1 the same evening.
 - FreeBSD (and any platform without a 5.x agent) stays on a 4.x agent: see [agents](04-agents.md).
 
 ## Last step before the cutover

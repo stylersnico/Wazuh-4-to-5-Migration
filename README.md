@@ -38,8 +38,6 @@ part, so you can plan for it.
 - **One server**: all-in-one, about 1.2 million events a day, 9 agents (Debian, Windows Server 2025, one FreeBSD
   that stays on 4.x), many custom rules. Not a cluster.
 - **5.0.0 only.** Later 5.0.x releases may fix some of the pitfalls listed here (or change the APIs used).
-- That server has **less RAM than the 8 GB 5.0 asks for**, and was then moved to Ubuntu 26.04.1, which 5.0.0 does
-  not list. Both work there; neither is supported.
 - The tools are generic versions of the scripts that run on that server. They were checked against it
   (mail and report dry runs, content logtest, monitor dry run, health check, preflight on the saved 4.14
   configuration); the parts that write content (`create`, `promote`, `detectors`, `filters`) are the production
