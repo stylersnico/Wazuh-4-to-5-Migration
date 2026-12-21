@@ -78,6 +78,22 @@ event before indexing**: the event itself is gone, not just the alert. That is w
 - Test each silencer in the logtest with the event it must drop **and** a close event it must keep (another user,
   another binary path). The trace shows `filter/<name>/0` with `success: false` when the event is dropped.
 
+### Noise 4.x never had
+
+Count findings per integration and per rule after a day or two: 5.0 ships stock rules 4.x did not have, and they
+were most of the volume here (about 220,000 findings a day against 36,000 in 4.x):
+
+- **Vulnerability findings** (`wazuh-vd`): one finding per CVE and package at every scan, about 50,000 a day. The
+  state index already holds them (see below). Disable the detector through the Security Analytics detector API;
+  the integration itself is protected and refuses edits. The choice is stored in the content manager's user
+  overrides (`wazuh-user-overrides` in `wazuh-threatintel-policies-a`) and survives ruleset syncs.
+- **Sysmon event 13**: every registry write, including svchost's autologger and time service churn, Veeam
+  registering its event logs, lsass updating SAM. Add narrow silencer terms pinned on the process and key.
+- **journald units**: a start/stop finding for every short-lived unit, such as one per monitoring agent connection.
+- **FIM**: the stock FIM rules and any 4.x FIM rule you migrated both fire on the same change. Kept here on purpose.
+
+About 32,000 findings a day after this.
+
 ## Frequency rules: Alerting monitors
 
 `frequency`/`timeframe` rules become bucket-level monitors on the findings index (or on the events index when the
