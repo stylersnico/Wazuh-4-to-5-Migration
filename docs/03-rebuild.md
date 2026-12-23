@@ -89,6 +89,9 @@ were most of the volume here (about 220,000 findings a day against 36,000 in 4.x
   overrides (`wazuh-user-overrides` in `wazuh-threatintel-policies-a`) and survives ruleset syncs.
 - **Sysmon event 13**: every registry write, including svchost's autologger and time service churn, Veeam
   registering its event logs, lsass updating SAM. Add narrow silencer terms pinned on the process and key.
+- **Windows Security log**: 4672 (special privileges) at every administrator logon, next to the 4624 you keep;
+  and 5033 (the Windows Firewall driver starting at boot), which a stock rule titles "Unsigned kernel driver loaded"
+  at level high, so it gets mailed every boot.
 - **journald units**: a start/stop finding for every short-lived unit, such as one per monitoring agent connection.
 - **FIM**: the stock FIM rules and any 4.x FIM rule you migrated both fire on the same change. Kept here on purpose.
 
